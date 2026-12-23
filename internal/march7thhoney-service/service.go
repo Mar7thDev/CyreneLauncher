@@ -119,8 +119,10 @@ func (m *March7thHoneyService) Start(gamePath, targetURL string, preferredPort i
 	go func() {
 		proc.Wait()
 		proc.Close()
-		proxy.Stop()
+		// Report the exit before stopping the proxy, so the launcher leaves the
+		// running state at once even if a connection is slow to close.
 		application.Get().Event.Emit("game:exit")
+		proxy.Stop()
 	}()
 
 	return true, ""
