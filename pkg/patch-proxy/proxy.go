@@ -15,7 +15,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+// stopGrace bounds how long Stop waits for in-flight connections after it has
+// closed them, so a stuck upstream can never hold the caller.
+const stopGrace = 3 * time.Second
 
 // redirectDomains lists the domain suffixes whose traffic the proxy intercepts
 // and forwards to the target server. Subdomains also match.
@@ -51,6 +56,9 @@ type Proxy struct {
 	ln       net.Listener
 	stopOnce sync.Once
 	wg       sync.WaitGroup
+	connMu   sync.Mutex
+	conns    map[net.Conn]struct{} // open client and tunnel sockets, closed by Stop
+	stopped  bool
 	ec2bFile string      // CyreneHook.dll hand-off: raw Ec2b blob from query_gateway ("" disables)
 	ec2bDone atomic.Bool // capture is one-shot
 }
@@ -139,10 +147,52 @@ func (p *Proxy) Start(preferredPort int) (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-// Stop closes the listener and waits for all in-flight connections to finish.
+// Stop closes the listener and every open connection, then waits up to
+// stopGrace for the handlers to return. Keep-alive and CONNECT tunnels the game
+// leaves open would otherwise keep Stop waiting long after the game has exited.
 func (p *Proxy) Stop() {
-	p.stopOnce.Do(func() { p.ln.Close() })
-	p.wg.Wait()
+	p.stopOnce.Do(func() {
+		p.ln.Close()
+		p.connMu.Lock()
+		p.stopped = true
+		for c := range p.conns {
+			c.Close()
+		}
+		p.connMu.Unlock()
+		p.client.CloseIdleConnections()
+	})
+
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(stopGrace):
+	}
+}
+
+// track registers c so Stop can close it. It returns false, having closed c,
+// when the proxy is already stopping.
+func (p *Proxy) track(c net.Conn) bool {
+	p.connMu.Lock()
+	defer p.connMu.Unlock()
+	if p.stopped {
+		c.Close()
+		return false
+	}
+	if p.conns == nil {
+		p.conns = map[net.Conn]struct{}{}
+	}
+	p.conns[c] = struct{}{}
+	return true
+}
+
+func (p *Proxy) untrack(c net.Conn) {
+	p.connMu.Lock()
+	delete(p.conns, c)
+	p.connMu.Unlock()
 }
 
 func (p *Proxy) accept() {
@@ -160,6 +210,10 @@ func (p *Proxy) accept() {
 }
 
 func (p *Proxy) handle(conn net.Conn) {
+	if !p.track(conn) {
+		return
+	}
+	defer p.untrack(conn)
 	defer conn.Close()
 	br := bufio.NewReader(conn)
 	req, err := http.ReadRequest(br)
@@ -226,12 +280,18 @@ func (p *Proxy) mitm(conn net.Conn, hostname string) {
 }
 
 // tunnel blindly copies bytes in both directions — used for CONNECT tunnels to
-// domains we don't intercept.
+// domains we don't intercept. When either side ends, both sockets are closed so
+// the other copy returns too; otherwise a remote that keeps its side open holds
+// the tunnel after the game is gone.
 func (p *Proxy) tunnel(conn net.Conn, addr string) {
 	up, err := net.Dial("tcp", addr)
 	if err != nil {
 		return
 	}
+	if !p.track(up) {
+		return
+	}
+	defer p.untrack(up)
 	defer up.Close()
 	done := make(chan struct{}, 1)
 	go func() {
@@ -239,6 +299,8 @@ func (p *Proxy) tunnel(conn net.Conn, addr string) {
 		done <- struct{}{}
 	}()
 	_, _ = io.Copy(conn, up)
+	conn.Close()
+	up.Close()
 	<-done
 }
 
