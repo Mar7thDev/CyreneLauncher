@@ -49,6 +49,7 @@ type AssetType struct {
 	ID                 int    `json:"id"`
 	Name               string `json:"name"`
 	Size               int    `json:"size"`
+	Digest             string `json:"digest"` // "sha256:<hex>"; empty on old assets
 	DownloadCount      int    `json:"download_count"`
 	CreatedAt          string `json:"created_at"`
 	UUID               string `json:"uuid"`

@@ -51,7 +51,9 @@ export default function SettingModal({
     const CheckHoneyUpdate = async () => {
         if (!honeyChannel) return
         const data = await CheckUpdateHoneyServer(honeyChannel, honeyServerVersion)
-        if (!data.version) { toast.error(t("setting.honey_server_none", { channel: honeyChannelLabel })); return }
+        if (!data.version) return // already reported
+        // The recorded version can outlive the files, e.g. after antivirus removed them.
+        if (!data.isExists) { DownloadHoney(); return }
         if (!data.isUpdate) { toast.success(t("setting.honey_update_success", { channel: honeyChannelLabel })); return }
         setUpdateData({ ...updateData, server: { isUpdate: true, isExists: data.isExists, version: data.version } })
         onClose(); openHoneyUpdateModal(honeyChannel, data.version)

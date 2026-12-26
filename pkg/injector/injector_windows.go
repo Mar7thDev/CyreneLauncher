@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -51,6 +52,15 @@ func (p *Process) Wait() {
 	_, _ = windows.WaitForSingleObject(p.handle, windows.INFINITE)
 }
 
+// WaitTimeout waits up to timeout and reports whether the process has exited.
+func (p *Process) WaitTimeout(timeout time.Duration) bool {
+	if p.handle == 0 {
+		return true
+	}
+	event, err := windows.WaitForSingleObject(p.handle, uint32(timeout.Milliseconds()))
+	return err == nil && event == windows.WAIT_OBJECT_0
+}
+
 // Close releases the process handle.
 func (p *Process) Close() {
 	if p.handle != 0 {
@@ -66,6 +76,16 @@ func (p *Process) Close() {
 // dllPath may be empty — in that case the process is just launched with the
 // extended environment, no injection.
 func Launch(exePath, dllPath string, extraEnv map[string]string) (*Process, error) {
+	return launch(exePath, dllPath, extraEnv, 0)
+}
+
+// LaunchConsole starts a console program in a window of its own. The program
+// keeps running after the launcher exits.
+func LaunchConsole(exePath string, extraEnv map[string]string) (*Process, error) {
+	return launch(exePath, "", extraEnv, windows.CREATE_NEW_CONSOLE)
+}
+
+func launch(exePath, dllPath string, extraEnv map[string]string, extraFlags uint32) (*Process, error) {
 	absExe, err := filepath.Abs(exePath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve exe: %w", err)
@@ -102,7 +122,7 @@ func Launch(exePath, dllPath string, extraEnv map[string]string) (*Process, erro
 		cmdLineUTF16,
 		nil, nil,
 		false,
-		createSuspended|createUnicodeEnv,
+		createSuspended|createUnicodeEnv|extraFlags,
 		envPtr,
 		workDirUTF16,
 		&si,

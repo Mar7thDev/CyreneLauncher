@@ -42,6 +42,7 @@ const (
 	LocalServerProdExe   = "./server_prod/March7thHoney.exe"
 	LocalServerTestMode  = "test"
 	LocalServerProdMode  = "prod"
+	LocalServerPort      = 21000
 	LocalServerProbeAddr = "127.0.0.1:21000"
 )
 
@@ -54,9 +55,10 @@ const SourceHoneyProd = "honey_prod"
 // per_page=100: prod-* prereleases sit beyond the API's default first page of 30.
 const HoneyServerGitUrl = "https://api.github.com/repos/Mar7thDev/March7thHoney/releases?per_page=100"
 
-// HoneyServerDownloadUrl is the fallback download URL (tag, asset) when the API omits browser_download_url.
+// HoneyServerDownloadUrl is the download URL of a release asset (tag, asset). It does not count against the API request limit.
 const HoneyServerDownloadUrl = "https://github.com/Mar7thDev/March7thHoney/releases/download/%s/%s"
 const HoneyServerAsset = "win-x64.zip"
+const HoneyServerExeName = "March7thHoney.exe"
 const HoneyServerProdTagPrefix = "prod-"
 
 // SourceGenshin is the downloadable Genshin server package source.

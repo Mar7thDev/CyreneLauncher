@@ -2,9 +2,11 @@ package gitService
 
 import (
 	"archive/zip"
+	"context"
 	"cyrene-launcher/pkg/constant"
 	"cyrene-launcher/pkg/models"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -149,88 +152,142 @@ func (w downloadWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// A dropped or stalled connection resumes from the last byte written.
+var (
+	downloadAttempts     = 5
+	downloadRetryDelay   = 2 * time.Second
+	downloadStallTimeout = 30 * time.Second
+)
+
+// downloadRange fetches bytes start-end, resuming after transient failures.
 func downloadRange(url string, start, end, size int64, writer io.Writer) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	var err error
+	for attempt := 0; attempt < downloadAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * downloadRetryDelay)
+		}
+		var written int64
+		written, err = downloadRangeOnce(url, start, end, size, writer)
+		start += written
+		if err == nil || start > end {
+			return err
+		}
+	}
+	return err
+}
+
+func downloadRangeOnce(url string, start, end, size int64, writer io.Writer) (int64, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stall := time.AfterFunc(downloadStallTimeout, cancel)
+	defer stall.Stop()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusPartialContent {
-		return fmt.Errorf("expected partial content, got %s", resp.Status)
+		return 0, fmt.Errorf("expected partial content, got %s", resp.Status)
 	}
 	expectedRange := fmt.Sprintf("bytes %d-%d/%d", start, end, size)
 	if actualRange := resp.Header.Get("Content-Range"); actualRange != expectedRange {
-		return fmt.Errorf("expected Content-Range %q, got %q", expectedRange, actualRange)
+		return 0, fmt.Errorf("expected Content-Range %q, got %q", expectedRange, actualRange)
 	}
-	if _, err := io.CopyN(writer, resp.Body, end-start+1); err != nil {
-		return err
+	written, err := io.CopyN(writer, stallReader{resp.Body, stall}, end-start+1)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("no data received for %s", downloadStallTimeout)
+		}
+		return written, err
 	}
 	var extra [1]byte
 	if _, err := io.ReadFull(resp.Body, extra[:]); err != io.EOF {
 		if err == nil {
-			return fmt.Errorf("response exceeded Content-Range %q", expectedRange)
+			return written, fmt.Errorf("response exceeded Content-Range %q", expectedRange)
 		}
-		return err
+		return written, err
 	}
-	return nil
+	return written, nil
 }
 
-// --- Helper getReleaseAsset ---
-func (g *GitService) getReleaseAsset(version, url, fileName string) (models.AssetType, bool) {
-	resp, err := http.Get(url)
+// stallReader postpones the stall timer whenever data arrives.
+type stallReader struct {
+	io.Reader
+	stall *time.Timer
+}
+
+func (r stallReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.stall.Reset(downloadStallTimeout)
+	}
+	return n, err
+}
+
+var apiClient = &http.Client{Timeout: 20 * time.Second}
+
+// getReleases lists the releases of a GitHub API URL.
+func getReleases(url string) ([]*models.ReleaseType, error) {
+	resp, err := apiClient.Get(url)
 	if err != nil {
-		return models.AssetType{}, false
+		return nil, fmt.Errorf("cannot reach GitHub: %w", err)
 	}
 	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	var releases []*models.ReleaseType
-	if err := json.Unmarshal(body, &releases); err != nil || len(releases) == 0 {
-		return models.AssetType{}, false
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests,
+		resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0":
+		message := "GitHub API request limit reached for this network"
+		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			message += ", try again after " + time.Unix(reset, 0).Format("15:04")
+		}
+		return nil, errors.New(message)
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("GitHub API returned %s", resp.Status)
 	}
 
+	var releases []*models.ReleaseType
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		return nil, fmt.Errorf("read GitHub releases: %w", err)
+	}
+	return releases, nil
+}
+
+func (g *GitService) getReleaseAsset(version, url, fileName string) (models.AssetType, error) {
+	releases, err := getReleases(url)
+	if err != nil {
+		return models.AssetType{}, err
+	}
 	for _, release := range releases {
-		if release.TagName == version {
-			for _, asset := range release.Assets {
-				if asset.Name == fileName {
-					return asset, true
-				}
+		if release.TagName != version {
+			continue
+		}
+		for _, asset := range release.Assets {
+			if asset.Name == fileName {
+				return asset, nil
 			}
 		}
 	}
-	return models.AssetType{}, false
+	return models.AssetType{}, fmt.Errorf("release %s has no %s", version, fileName)
 }
 
-// getLatestReleaseTagWithAsset selects the newest ordinary release with the requested asset.
-func (g *GitService) getLatestReleaseTagWithAsset(url, fileName string) (string, bool) {
-	return g.getLatestReleaseTagWithAssetMatching(url, fileName, isOrdinaryRelease)
-}
-
-// getLatestHoneyProductionReleaseTag selects the newest prod-* prerelease with the requested asset.
-func (g *GitService) getLatestHoneyProductionReleaseTag(url, fileName string) (string, bool) {
-	return g.getLatestReleaseTagWithAssetMatching(url, fileName, isHoneyProductionRelease)
-}
-
-func (g *GitService) getLatestReleaseTagWithAssetMatching(url, fileName string, matches func(*models.ReleaseType) bool) (string, bool) {
-	resp, err := http.Get(url)
+// getLatestReleaseTagWithAsset selects the newest matching release with the requested asset.
+func (g *GitService) getLatestReleaseTagWithAsset(url, fileName string, matches func(*models.ReleaseType) bool) (string, error) {
+	releases, err := getReleases(url)
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	var releases []*models.ReleaseType
-	if err := json.Unmarshal(body, &releases); err != nil {
-		return "", false
+	tag, ok := findLatestReleaseTagWithAsset(releases, fileName, matches)
+	if !ok {
+		return "", errors.New("no release with " + fileName + " found")
 	}
-
-	return findLatestReleaseTagWithAsset(releases, fileName, matches)
+	return tag, nil
 }
 
 func findLatestReleaseTagWithAsset(releases []*models.ReleaseType, fileName string, matches func(*models.ReleaseType) bool) (string, bool) {
@@ -277,32 +334,31 @@ func (g *GitService) unzipParallel(src string, dest string) error {
 		return err
 	}
 
-	type job struct {
-		f *zip.File
-	}
-	jobs := make(chan job)
+	jobs := make(chan *zip.File)
 	var wg sync.WaitGroup
+	var firstFailure sync.Once
+	var extractErr error
 
 	for i := 0; i < maxWorkers; i++ {
-
 		wg.Go(func() {
-			for j := range jobs {
-				err := g.extractFile(j.f, dest)
-				if err != nil {
-					fmt.Printf("Error extracting %s: %v\n", j.f.Name, err)
+			for f := range jobs {
+				if err := g.extractFile(f, dest); err != nil {
+					firstFailure.Do(func() {
+						extractErr = fmt.Errorf("extract %s: %w", f.Name, err)
+					})
 				}
 			}
 		})
 	}
 
 	for _, f := range r.File {
-		jobs <- job{f}
+		jobs <- f
 	}
 	close(jobs)
 
 	wg.Wait()
 
-	return nil
+	return extractErr
 }
 
 func (g *GitService) extractFile(f *zip.File, dest string) error {
@@ -327,8 +383,9 @@ func (g *GitService) extractFile(f *zip.File, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
 	_, err = io.Copy(out, rc)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
 	return err
 }

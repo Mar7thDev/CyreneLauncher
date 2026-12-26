@@ -2,6 +2,7 @@ import useLauncherStore from '@/stores/launcherStore';
 import useSettingStore, { type HoneyServerChannel } from '@/stores/settingStore';
 import { FSService } from '@bindings/cyrene-launcher/internal/fs-service';
 import { GitService } from '@bindings/cyrene-launcher/internal/git-service';
+import i18n from 'i18next';
 import { toast } from 'react-toastify';
 
 // Each local channel's March7thHoney server is downloaded from GitHub releases
@@ -22,6 +23,11 @@ export function honeyServerExe(channel: HoneyServerChannel): string {
     return `${honeyServerRoot(channel)}/March7thHoney.exe`
 }
 
+function deployError(error: string): string {
+    return error === "server_running" ? i18n.t("home.toast_local_server_running") : error
+}
+
+// Resolves the newest version. A failed check is reported here and returns an empty version.
 export async function CheckUpdateHoneyServer(
     channel: HoneyServerChannel,
     honeyServerVersion: string
@@ -37,8 +43,8 @@ export async function CheckUpdateHoneyServer(
     }
 
     if (!ok) {
-        toast.error("Local server error: " + error)
-        return { isUpdate: false, isExists, version: honeyServerVersion }
+        toast.error(i18n.t("home.toast_honey_check_failed", { error }))
+        return { isUpdate: false, isExists, version: "" }
     }
 
     const isUpdate = isExists && latestVersion !== honeyServerVersion
@@ -52,13 +58,18 @@ export async function UpdateHoneyServer(serverVersion: string, channel: HoneySer
     setDownloadType("Downloading local server...")
     const [ok, error] = await GitService.DownloadServerProgress(HONEY_SERVER_SOURCES[channel], serverVersion)
     if (!ok) {
-        toast.error(error)
+        toast.error(deployError(error))
         setDownloadType("Download local server failed")
         return false
     }
 
     setDownloadType("Deploying local server...")
-    await GitService.UnzipServer()
+    const [unzipped, unzipError] = await GitService.UnzipServer()
+    if (!unzipped) {
+        toast.error(deployError(unzipError))
+        setDownloadType("Deploy local server failed")
+        return false
+    }
     const deployed = await FSService.FileExists(honeyServerExe(channel))
     if (!deployed) {
         toast.error("Local server was downloaded, but March7thHoney.exe was not found after deployment.")

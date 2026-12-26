@@ -4,6 +4,7 @@ import (
 	"cyrene-launcher/pkg/constant"
 	"cyrene-launcher/pkg/models"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/net/html"
+	"golang.org/x/sys/windows"
 )
 
 var lastServerArchivePath string
@@ -34,20 +36,38 @@ func (g *GitService) GetLatestServerVersion(source string) (bool, string, string
 		}
 		return true, asset.Name, ""
 	case constant.SourceHoneyTest:
-		tag, ok := g.getLatestReleaseTagWithAsset(constant.HoneyServerGitUrl, constant.HoneyServerAsset)
-		if !ok {
-			return false, "", "no March7thHoney test release asset found"
-		}
-		return true, tag, ""
+		return g.latestHoneyServerVersion(isOrdinaryRelease)
 	case constant.SourceHoneyProd:
-		tag, ok := g.getLatestHoneyProductionReleaseTag(constant.HoneyServerGitUrl, constant.HoneyServerAsset)
-		if !ok {
-			return false, "", "no March7thHoney production release asset found"
-		}
-		return true, tag, ""
+		return g.latestHoneyServerVersion(isHoneyProductionRelease)
 	default:
 		return false, "", "unknown server source: " + source
 	}
+}
+
+func (g *GitService) latestHoneyServerVersion(matches func(*models.ReleaseType) bool) (bool, string, string) {
+	tag, err := g.getLatestReleaseTagWithAsset(constant.HoneyServerGitUrl, constant.HoneyServerAsset, matches)
+	if err != nil {
+		return false, "", err.Error()
+	}
+	return true, tag, ""
+}
+
+// honeyServerDir is the install folder of a March7thHoney channel.
+func honeyServerDir(source string) string {
+	if source == constant.SourceHoneyProd {
+		return constant.LocalServerProdDir
+	}
+	return constant.LocalServerTestDir
+}
+
+// serverInUse reports whether the installed server is running: Windows refuses to open a running executable for writing.
+func serverInUse(dir string) bool {
+	f, err := os.OpenFile(filepath.Join(dir, constant.HoneyServerExeName), os.O_WRONLY, 0)
+	if err != nil {
+		return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+	}
+	f.Close()
+	return false
 }
 
 func (g *GitService) DownloadServerProgress(source string, version string) (bool, string) {
@@ -93,26 +113,18 @@ func (g *GitService) DownloadServerProgress(source string, version string) (bool
 		}
 		return false, "failed to rename tmp file after retries"
 	case constant.SourceHoneyTest, constant.SourceHoneyProd:
+		if serverInUse(honeyServerDir(source)) {
+			return false, "server_running"
+		}
 		tag := version
 		if tag == "" {
-			var ok bool
-			if source == constant.SourceHoneyTest {
-				tag, ok = g.getLatestReleaseTagWithAsset(constant.HoneyServerGitUrl, constant.HoneyServerAsset)
-			} else {
-				tag, ok = g.getLatestHoneyProductionReleaseTag(constant.HoneyServerGitUrl, constant.HoneyServerAsset)
-			}
+			ok, latest, message := g.GetLatestServerVersion(source)
 			if !ok {
-				return false, "no March7thHoney release asset found"
+				return false, message
 			}
+			tag = latest
 		}
-		asset, ok := g.getReleaseAsset(tag, constant.HoneyServerGitUrl, constant.HoneyServerAsset)
-		if !ok {
-			return false, "March7thHoney asset not found for " + tag
-		}
-		downloadURL := asset.BrowserDownloadURL
-		if downloadURL == "" {
-			downloadURL = fmt.Sprintf(constant.HoneyServerDownloadUrl, tag, constant.HoneyServerAsset)
-		}
+		downloadURL := fmt.Sprintf(constant.HoneyServerDownloadUrl, tag, constant.HoneyServerAsset)
 		if err := os.MkdirAll(constant.TempUrl, 0755); err != nil {
 			return false, err.Error()
 		}
@@ -142,25 +154,29 @@ func (g *GitService) DownloadServerProgress(source string, version string) (bool
 	}
 }
 
-func (g *GitService) UnzipServer() {
+// UnzipServer deploys the last downloaded server package. It reports a failure instead of leaving a partly
+// updated folder that looks installed.
+func (g *GitService) UnzipServer() (bool, string) {
 	if lastServerArchivePath == "" {
-		return
+		return false, "no downloaded server package"
 	}
-	if lastServerArchiveSource == constant.SourceHoneyTest || lastServerArchiveSource == constant.SourceHoneyProd {
-		dest := constant.LocalServerTestDir
-		if lastServerArchiveSource == constant.SourceHoneyProd {
-			dest = constant.LocalServerProdDir
-		}
+	dest := constant.GenshinServerStorageUrl
+	if lastServerArchiveSource == constant.SourceGenshin {
+		os.RemoveAll(constant.GenshinServerBundleDir)
+	} else {
 		// Overwrite-update keeps each channel's Config/Database and activation.token; just overlay new files.
-		if err := g.unzipParallel(lastServerArchivePath, dest); err == nil {
-			os.Remove(lastServerArchivePath)
+		dest = honeyServerDir(lastServerArchiveSource)
+		// The server may have been started while its package was downloading.
+		if serverInUse(dest) {
+			return false, "server_running"
 		}
-		return
 	}
-	os.RemoveAll(constant.GenshinServerBundleDir)
-	if err := g.unzipParallel(lastServerArchivePath, constant.GenshinServerStorageUrl); err == nil {
-		os.Remove(lastServerArchivePath)
+	if err := g.unzipParallel(lastServerArchivePath, dest); err != nil {
+		return false, err.Error()
 	}
+	os.Remove(lastServerArchivePath)
+	lastServerArchivePath = ""
+	return true, ""
 }
 
 func (g *GitService) getGenshinRuntimeAsset(assetName string) (models.AssetType, bool, error) {

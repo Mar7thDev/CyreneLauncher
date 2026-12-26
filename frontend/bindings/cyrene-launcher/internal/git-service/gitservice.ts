@@ -20,7 +20,11 @@ export function GetLatestServerVersion(source: string): $CancellablePromise<[boo
     return $Call.ByID(1666694076, source);
 }
 
-export function UnzipServer(): $CancellablePromise<void> {
+/**
+ * UnzipServer deploys the last downloaded server package. It reports a failure instead of leaving a partly
+ * updated folder that looks installed.
+ */
+export function UnzipServer(): $CancellablePromise<[boolean, string]> {
     return $Call.ByID(1616992225);
 }
 

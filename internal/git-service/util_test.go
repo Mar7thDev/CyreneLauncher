@@ -1,14 +1,18 @@
 package gitService
 
 import (
+	"archive/zip"
 	"cyrene-launcher/pkg/constant"
 	"cyrene-launcher/pkg/models"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestOrdinaryReleaseSkipsDraftsAndPrereleases(t *testing.T) {
@@ -59,15 +63,18 @@ func TestHoneyProductionChannelRequiresProdPrerelease(t *testing.T) {
 
 func TestDownloadFileParallelRejectsIncompleteAsset(t *testing.T) {
 	const payload = "0123456789abcdefghijklmnopqrstuv"
+	defer func(delay time.Duration) { downloadRetryDelay = delay }(downloadRetryDelay)
+	downloadRetryDelay = 0
 	tests := []struct {
 		name     string
 		response func(http.ResponseWriter, string, string)
+		resumes  bool
 	}{
 		{name: "complete"},
 		{name: "failed range", response: func(w http.ResponseWriter, _ string, _ string) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		}},
-		{name: "truncated range", response: func(w http.ResponseWriter, contentRange, part string) {
+		{name: "truncated range", resumes: true, response: func(w http.ResponseWriter, contentRange, part string) {
 			w.Header().Set("Content-Range", contentRange)
 			w.WriteHeader(http.StatusPartialContent)
 			fmt.Fprint(w, part[:len(part)-1])
@@ -104,7 +111,7 @@ func TestDownloadFileParallelRejectsIncompleteAsset(t *testing.T) {
 
 			path := filepath.Join(t.TempDir(), "win-x64.zip")
 			tmpPath, err := (&GitService{}).downloadFileParallel(path, server.URL, 4, nil)
-			if tt.response != nil {
+			if tt.response != nil && !tt.resumes {
 				if err == nil {
 					t.Fatal("invalid download reported success")
 				}
@@ -121,5 +128,49 @@ func TestDownloadFileParallelRejectsIncompleteAsset(t *testing.T) {
 				t.Fatalf("downloaded %q, error %v", data, err)
 			}
 		})
+	}
+}
+
+func TestUnzipReportsFilesThatCannotBeReplaced(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "win-x64.zip")
+	file, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	for _, name := range []string{"March7thHoney.exe", "Config/Resource.bin"} {
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprint(entry, "new")
+	}
+	if err := errors.Join(writer.Close(), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(dir, "server")
+	if err := (&GitService{}).unzipParallel(archive, dest); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.MkdirAll(filepath.Join(blocked, "March7thHoney.exe"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&GitService{}).unzipParallel(archive, blocked); err == nil {
+		t.Fatal("a file that could not be replaced was reported as deployed")
+	}
+}
+
+func TestReleaseListReportsRequestLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+	}))
+	defer server.Close()
+	if _, err := getReleases(server.URL); err == nil || !strings.Contains(err.Error(), "request limit") {
+		t.Fatalf("got %v, want the request limit", err)
 	}
 }

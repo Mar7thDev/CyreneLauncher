@@ -50,6 +50,13 @@ func extractFile(embedPath, outPath string) error {
 }
 
 func main() {
+	// Every data path is relative to the launcher, but a shortcut or an elevated start may use another working folder.
+	if exePath, err := os.Executable(); err == nil {
+		if err := os.Chdir(filepath.Dir(exePath)); err != nil {
+			fmt.Println("can't switch to the launcher folder:", err)
+		}
+	}
+
 	// Extract required files
 	for outPath, embedPath := range constant.RequiredFiles {
 		if !fileExists(outPath.String()) {

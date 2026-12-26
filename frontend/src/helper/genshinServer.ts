@@ -46,7 +46,12 @@ export async function UpdateGenshinServer(serverVersion: string): Promise<boolea
     }
 
     setDownloadType("Deploying Genshin server package...")
-    await GitService.UnzipServer()
+    const [unzipped, unzipError] = await GitService.UnzipServer()
+    if (!unzipped) {
+        toast.error(unzipError)
+        setDownloadType("Deploy Genshin server package failed")
+        return false
+    }
     const deployed = await FSService.FileExists(GENSHIN_SERVER_MANIFEST)
         && await FSService.FileExists(GENSHIN_INJECTOR_PATH)
     if (!deployed) {

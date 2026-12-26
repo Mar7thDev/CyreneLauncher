@@ -291,6 +291,16 @@ export default function LauncherPage() {
         }
     }
 
+    const localServerError = (code: string) => {
+        if (code === "server_not_ready") return t("home.toast_local_server_not_ready")
+        if (code === "server_exited") return t("home.toast_local_server_exited")
+        if (code === "other_channel_running") {
+            return t("home.toast_local_server_other_channel", { channel: honeyChannelLabel(selectedHoneyChannel === "prod" ? "test" : "prod") })
+        }
+        if (code.startsWith("port_in_use:")) return t("home.toast_local_server_port_in_use", { program: code.slice("port_in_use:".length) || "?" })
+        return t("home.toast_start_server_failed") + code
+    }
+
     const handleStartGame = async () => {
         if (!gamePath || gameRunning) return
         try {
@@ -309,7 +319,7 @@ export default function LauncherPage() {
                 const [sok, serr] = await March7thHoneyService.StartLocalServer(selectedHoneyChannel)
                 if (!sok) {
                     if (serr === "server_not_found") { openHoneyDownloadModal(selectedHoneyChannel); return }
-                    toast.error(serr === "server_not_ready" ? t("home.toast_local_server_not_ready") : t("home.toast_start_server_failed") + serr)
+                    toast.error(localServerError(serr))
                     return
                 }
             }
@@ -318,7 +328,7 @@ export default function LauncherPage() {
             })
             if (!ok) { toast.error(t("home.toast_start_game_failed") + err); return }
             setGameRunning(true)
-        } catch (err: any) { toast.error(t("home.toast_start_game_error"), err) }
+        } catch (err: any) { toast.error(t("home.toast_start_game_error") + err) }
         finally { setIsLoading(false) }
     }
 
@@ -409,7 +419,7 @@ export default function LauncherPage() {
         try {
             let version = requestedVersion
             if (!version) { version = (await CheckUpdateHoneyServer(channel, honeyServerVersionFor(channel))).version }
-            if (!version) { toast.error(t("setting.honey_server_none", { channel: honeyChannelLabel(channel) })); return }
+            if (!version) return // already reported
             const ok = await UpdateHoneyServer(version, channel)
             if (ok) setUpdateData({ ...useLauncherStore.getState().updateData, server: { isUpdate: false, isExists: true, version } })
         } catch (err: any) {

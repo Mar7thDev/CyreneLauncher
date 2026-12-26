@@ -3,8 +3,10 @@
 package march7thhoneyService
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -29,5 +31,20 @@ func TestEnsureDLLRefreshesSameSizeFile(t *testing.T) {
 	}
 	if string(contents) != embeddedDLL {
 		t.Errorf("extracted DLL = %q, want %q", contents, embeddedDLL)
+	}
+}
+
+func TestListenerExeFindsTheOwnerOfAPort(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := listenerExe(uint16(listener.Addr().(*net.TCPAddr).Port)); !strings.EqualFold(owner, self) {
+		t.Fatalf("owner = %q, want %q", owner, self)
 	}
 }

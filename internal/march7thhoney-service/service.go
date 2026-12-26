@@ -23,9 +23,10 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	accountService "cyrene-launcher/internal/account-service"
@@ -34,7 +35,6 @@ import (
 	patchproxy "cyrene-launcher/pkg/patch-proxy"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"golang.org/x/sys/windows"
 )
 
 const (
@@ -151,13 +151,13 @@ func (m *March7thHoneyService) ensureDLL() (string, error) {
 	return abs, nil
 }
 
-// StartLocalServer launches the selected local server ("test" | "prod") in its
-// own console. A server already listening on the local port counts as started.
-func (m *March7thHoneyService) StartLocalServer(mode string) (bool, string) {
-	if portOpen(constant.LocalServerProbeAddr) {
-		return true, "" // already running
-	}
+// localServerStartTimeout covers a slow disk or CPU: the server opens its port only after loading all game data.
+const localServerStartTimeout = 5 * time.Minute
 
+// StartLocalServer launches the selected local server ("test" | "prod") in its
+// own console. A March7thHoney server already listening on the local port counts
+// as started, unless it is the other channel's: that one serves another client version.
+func (m *March7thHoneyService) StartLocalServer(mode string) (bool, string) {
 	_, exe, ok := localServerPaths(mode)
 	if !ok {
 		return false, "invalid_local_server_mode"
@@ -166,40 +166,56 @@ func (m *March7thHoneyService) StartLocalServer(mode string) (bool, string) {
 	if err != nil {
 		return false, "resolve server path: " + err.Error()
 	}
+
+	if portOpen(constant.LocalServerProbeAddr) {
+		otherMode := constant.LocalServerProdMode
+		if mode == constant.LocalServerProdMode {
+			otherMode = constant.LocalServerTestMode
+		}
+		_, otherExe, _ := localServerPaths(otherMode)
+		owner := listenerExe(constant.LocalServerPort)
+		if otherPath, err := filepath.Abs(otherExe); err == nil && strings.EqualFold(owner, otherPath) {
+			return false, "other_channel_running"
+		}
+		if !strings.EqualFold(owner, exePath) && !isDispatchServer(constant.LocalTargetURL) {
+			return false, "port_in_use:" + owner
+		}
+		return true, "" // already running
+	}
+
 	if info, statErr := os.Stat(exePath); statErr != nil {
 		return false, "server_not_found"
 	} else if info.IsDir() {
 		return false, "server path is a directory: " + exePath
 	}
 
-	// Empty "" is the window title (else `start` misreads the exe as title); the hidden cmd exits at once while `start` opens honey's own console.
-	cmd := exec.Command("cmd", "/c", "start", "", exePath)
-	cmd.Dir = filepath.Dir(exePath)
-	envv := os.Environ()
+	env := map[string]string{}
 	// The account system may be off: without a launcher login token the server
 	// starts in its standalone mode and handles activation itself.
 	if m.acct != nil {
 		if token := m.acct.ServerToken(); token != "" {
-			envv = append(envv,
-				"M7H_ACTIVATION_TOKEN="+token,
-				"M7H_LAUNCHER_MODE=1",
-			)
+			env["M7H_ACTIVATION_TOKEN"] = token
+			env["M7H_LAUNCHER_MODE"] = "1"
 			if id := m.acct.DeviceID(); id != "" {
-				envv = append(envv, "M7H_DEVICE_ID="+id)
+				env["M7H_DEVICE_ID"] = id
 			}
 		}
 	}
-	cmd.Env = envv
-	cmd.SysProcAttr = &windows.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-
-	if err := cmd.Run(); err != nil {
+	proc, err := injector.LaunchConsole(exePath, env)
+	if err != nil {
 		return false, "start server: " + err.Error()
 	}
+	defer proc.Close()
 
-	if !waitPort(constant.LocalServerProbeAddr, 40*time.Second) {
-		return false, "server_not_ready"
+	for deadline := time.Now().Add(localServerStartTimeout); time.Now().Before(deadline); {
+		if portOpen(constant.LocalServerProbeAddr) {
+			return true, ""
+		}
+		if proc.WaitTimeout(500 * time.Millisecond) {
+			return false, "server_exited"
+		}
 	}
-	return true, ""
+	return false, "server_not_ready"
 }
 
 // IsLocalServerRunning reports whether the local server is up.
@@ -253,14 +269,13 @@ func portOpen(addr string) bool {
 	return true
 }
 
-// waitPort polls addr until it accepts a connection or the timeout elapses.
-func waitPort(addr string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if portOpen(addr) {
-			return true
-		}
-		time.Sleep(500 * time.Millisecond)
+// isDispatchServer reports whether baseURL answers like a game server rather than an unrelated program.
+func isDispatchServer(baseURL string) bool {
+	client := http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(baseURL + "/query_dispatch")
+	if err != nil {
+		return false
 	}
-	return false
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
