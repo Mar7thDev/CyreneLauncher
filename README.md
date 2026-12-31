@@ -29,7 +29,9 @@ My goal is to create tools that are fast, efficient, and enjoyable to use.
 
 ## 📦 Installation
 
-In the March7th.cc edition, fresh installs select `https://server.march7th.cc`. Upgrades keep existing local and custom selections. Manage your game account and devices on your [profile](https://launcher.march7th.cc/profile).
+In the March7th.cc edition, fresh installs select `https://server.march7th.cc`. Upgrades keep existing local and custom selections. Manage your default cloud server account and devices on your [profile](https://launcher.march7th.cc/profile).
+
+With the 4.8.51 beta client you can pick the beta cloud server, `https://huaianps.cn:12351`. Register a separate account from its [player console](https://huaianps.cn:12351/player/index.html).
 
 You can choose between:
 

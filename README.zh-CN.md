@@ -29,7 +29,9 @@ Cyrene Launcher 使用以下技术构建：
 
 ## 📦 安装
 
-March7th.cc 版首次安装默认选中 `https://server.march7th.cc`；升级会保留原有本地服或自定义线路。游戏账号和已授权设备可在[个人页](https://launcher.march7th.cc/profile)管理。
+March7th.cc 版首次安装默认选中 `https://server.march7th.cc`；升级会保留原有本地服或自定义线路。默认云服的游戏账号和已授权设备可在[个人页](https://launcher.march7th.cc/profile)管理。
+
+4.8.51 测试服客户端可以选 beta 云服 `https://huaianps.cn:12351`，账号在它的[玩家控制台](https://huaianps.cn:12351/player/index.html)单独注册。
 
 你可以选择：
 

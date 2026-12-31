@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 export type GameProfile = "starrail" | "genshin"
-export type PresetServerTarget = "local_test" | "local_prod" | "march7th"
+export type PresetServerTarget = "local_test" | "local_prod" | "march7th" | "march7th_beta"
 // "custom" connects to the user-entered customServerUrl instead of a preset channel.
 export type ServerTarget = PresetServerTarget | "custom"
 export type ServerRegion = "local" | "hk" | "eu" | "cn"
@@ -13,6 +13,7 @@ export type HoneyServerChannel = "test" | "prod"
 // matches LocalTargetURL in pkg/constant/constant.go.
 export const SERVER_CHANNELS: readonly { id: PresetServerTarget; url: string; region: ServerRegion }[] = [
     { id: "march7th", url: "https://server.march7th.cc", region: "hk" },
+    { id: "march7th_beta", url: "https://huaianps.cn:12351", region: "hk" },
     { id: "local_test", url: "http://localhost:21000", region: "local" },
     { id: "local_prod", url: "http://localhost:21000", region: "local" },
 ]

@@ -97,10 +97,11 @@ export default function LauncherPage() {
 
     const serverBaseUrl = isStarRail ? resolveServerBaseUrl(serverTarget, customServerUrl) : ""
     const isMarch7thCloud = isStarRail && serverTarget === "march7th"
+    const isCloud = isMarch7thCloud || (isStarRail && serverTarget === "march7th_beta")
     const panelLinks = serverBaseUrl
         ? [
-            ...(!isMarch7thCloud ? [{ tooltip: t("home.tooltip_admin_panel"), href: `${serverBaseUrl}/admin`, icon: <ShieldCheck className="w-4 h-4" /> }] : []),
-            { tooltip: t("home.tooltip_player_panel"), href: `${serverBaseUrl}${isMarch7thCloud ? "/player/index.html" : "/player"}`, icon: <User className="w-4 h-4" /> },
+            ...(!isCloud ? [{ tooltip: t("home.tooltip_admin_panel"), href: `${serverBaseUrl}/admin`, icon: <ShieldCheck className="w-4 h-4" /> }] : []),
+            { tooltip: t("home.tooltip_player_panel"), href: `${serverBaseUrl}${isCloud ? "/player/index.html" : "/player"}`, icon: <User className="w-4 h-4" /> },
         ]
         : []
 

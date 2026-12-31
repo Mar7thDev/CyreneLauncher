@@ -64,6 +64,8 @@
         "server_hint_local_prod": "Bản chính thức mới nhất, cần client chính thức tương ứng. Launcher tải máy chủ chính thức từ GitHub vào thư mục server_prod và khởi động nó trước khi vào game (http://localhost:21000).",
         "server_target_march7th": "Máy chủ đám mây March7th.cc (Mặc định)",
         "server_hint_march7th": "Máy chủ chung tại Hồng Kông. Cần client chính thức 4.8.0 (CN hoặc quốc tế), không hỗ trợ client beta. Hãy tạo tài khoản trò chơi trong hồ sơ trước khi đăng nhập.",
+        "server_target_march7th_beta": "Máy chủ đám mây beta March7th.cc",
+        "server_hint_march7th_beta": "Máy chủ chung tại Hồng Kông, có sẵn các bản mod. Cần client beta 4.8.51 (CN hoặc quốc tế). Trước khi đăng nhập, hãy đăng ký tài khoản trò chơi cho máy chủ này trong \"Bảng người chơi\" ở trang chủ; tài khoản của máy chủ đám mây mặc định không dùng được.",
         "server_target_custom": "URL tùy chỉnh",
         "server_hint_custom": "Kết nối tới địa chỉ máy chủ do bạn tự nhập.",
         "server_custom_empty": "Hãy nhập địa chỉ máy chủ trước, ví dụ http://127.0.0.1:21000.",
