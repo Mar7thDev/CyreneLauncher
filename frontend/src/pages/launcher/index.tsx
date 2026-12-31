@@ -503,7 +503,7 @@ export default function LauncherPage() {
 
                         <div className="tooltip tooltip-left" data-tip="Join our Discord">
                             <button
-                                onClick={() => openExternal("https://discord.gg/CyreneEchoes")}
+                                onClick={() => openExternal("https://discord.gg/versezero")}
                                 className="btn btn-circle btn-sm bg-transparent hover:bg-[#5865F2]/15 border-none text-[#5865F2] transition-all"
                                 aria-label="Discord"
                             >
