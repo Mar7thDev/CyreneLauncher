@@ -64,7 +64,7 @@ const HoneyServerProdTagPrefix = "prod-"
 // SourceGenshin is the downloadable Genshin server package source.
 const SourceGenshin = "genshin"
 
-const CurrentLauncherVersion = "1.3.1"
+const CurrentLauncherVersion = "1.3.2"
 
 // === News module ===
 //
